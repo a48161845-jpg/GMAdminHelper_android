@@ -160,7 +160,7 @@ class GmIme : InputMethodService() {
                         }
                         window.gmReload();
                         if (typeof window.gmShow === 'function') window.gmShow();
-                        return JSON.stringify({reload:'function',show:typeof window.gmShow,
+                        return {reload:'function',show:typeof window.gmShow,
                           ready:document.readyState,app:!!document.getElementById('app'),
                           body:!!document.body,bodyHeight:document.body?document.body.scrollHeight:0,
                           appHeight:document.getElementById('app')?document.getElementById('app').clientHeight:0,
