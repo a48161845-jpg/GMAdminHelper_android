@@ -69,10 +69,18 @@ class GmIme : InputMethodService() {
         heightPercent = percent.coerceIn(22, 75)
         inputRoot?.layoutParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            heightPx(heightPercent)
+            ViewGroup.LayoutParams.MATCH_PARENT
         )
         inputRoot?.requestLayout()
-        log("height=$heightPercent%")
+        try {
+            window?.window?.setLayout(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                heightPx(heightPercent)
+            )
+        } catch (e: Throwable) {
+            error("IME window resize failed", e)
+        }
+        log("height=$heightPercent% px=${heightPx(heightPercent)}")
     }
 
     override fun onCreate() {
@@ -102,7 +110,7 @@ class GmIme : InputMethodService() {
             setBackgroundColor(Color.rgb(6, 9, 18))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                heightPx(heightPercent)
+                ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
         inputRoot = root
@@ -161,7 +169,7 @@ class GmIme : InputMethodService() {
 
         root.addView(web, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            heightPx(heightPercent)
+            ViewGroup.LayoutParams.MATCH_PARENT
         ))
         try {
             window?.window?.navigationBarColor = Color.rgb(6, 9, 18)
@@ -178,7 +186,7 @@ class GmIme : InputMethodService() {
             setBackgroundColor(Color.rgb(6, 9, 18))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                heightPx(heightPercent)
+                ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
         inputRoot = root
