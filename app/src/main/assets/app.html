@@ -393,7 +393,7 @@ const WHATS=[
  ['Реакции на ID','Добавлены реакции на ID в админ-чате с действиями «Слежу» и «ТП к игроку».'],
  ['Триггеры репортов','Добавлены триггеры с ответами, автоматическими действиями и автоотправкой. Управление триггерами находится во вкладке «Команды».'],
  ['Настройки','Настройки переработаны, исправлены вибрация и звук.'],
- ['Обновления только вручную','Приложение больше не проверяет обновления автоматически при запуске. Проверка выполняется по кнопке, а загрузка начинается только после нажатия «Загрузить обновление».']
+ ['Обновления','Приложение автоматически проверяет наличие новой версии и показывает уведомление. APK скачивается только после нажатия «Загрузить обновление» в окне обновления.']
 ];
 let curVer='',updChecked=false;
 const updLink=()=>UPD_CH;
@@ -914,11 +914,12 @@ window.addEventListener('focus',()=>{if(tab==='h')updSt();else if(tab==='s'&&!ed
 setInterval(updSt,1500);
 $('#wClose').onclick=hideWhats;$('#wClose2').onclick=hideWhats;$('#wTg').onclick=openUpdLink;$('#whats').onclick=e=>{if(e.target.id==='whats')hideWhats()};
 let updShown=false;
-function autoUpd(){if(updShown)return;let u=null;try{u=JSON.parse(A.update()||'null')}catch(e){}
- if(!u){toast('Обновлений нет');return}updShown=true;
+function autoUpd(silent=false){if(updShown)return;let u=null;try{u=JSON.parse(A.update()||'null')}catch(e){}
+ if(!u){if(!silent)toast('Обновлений нет');return}updShown=true;
  $('#wv').textContent='Доступна новая версия';const b=$('#wb');b.innerHTML='';
  WHATS.forEach(([title,desc],i)=>{const r=el('div','wi'),n=el('span','win',String(i+1)),x=el('div','wix');x.append(el('div','wit',title),el('div','wid',desc));r.append(n,x);b.append(r)});
  const d=$('#wTg');d.textContent='Загрузить обновление';d.onclick=()=>{if(!u.url){toast('Ссылка на обновление недоступна');return}toast('Загружаю обновление…');hideWhats();A.install(u.url)};$('#whats').classList.remove('hid')}
-/* Проверка обновлений запускается только вручную из настроек. */
+/* Проверяем наличие новой версии автоматически; APK загружается только по кнопке в окне обновления. */
+autoUpd(true);setTimeout(()=>autoUpd(true),5000);
 render(true);
 </script></body></html>
