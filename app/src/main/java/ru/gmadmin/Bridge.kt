@@ -292,8 +292,12 @@ object Fx {
         if (ms <= 0) return
         try {
             val v = c.getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator
-            v.vibrate(android.os.VibrationEffect.createOneShot(ms.coerceAtMost(600).toLong(), 255),
-                android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM).build())
+            // Для клавиш используем обычный тактильный канал, не USAGE_ALARM:
+            // некоторые прошивки Samsung не воспроизводят alarm-вибрацию как отклик касания.
+            v.vibrate(android.os.VibrationEffect.createOneShot(
+                ms.coerceIn(1, 80).toLong(),
+                android.os.VibrationEffect.DEFAULT_AMPLITUDE
+            ))
         } catch (e: Exception) { Diag.log(c, "вибрация: " + e.message) }
     }
     fun click(c: Context) {
