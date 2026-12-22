@@ -465,11 +465,23 @@ class GmIme : InputMethodService() {
     private fun backspace(count: Int) {
         val connection = currentInputConnection ?: run { log("backspace ignored: inputConnection=null"); return }
         try {
-            repeat(count.coerceIn(1, 50)) {
-                connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
-                connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+            val n = count.coerceIn(1, 50)
+            connection.beginBatchEdit()
+            repeat(n) {
+                // Большинство игровых EditText корректнее обрабатывают deleteSurroundingText,
+                // чем синтетический KEYCODE_DEL из сторонней IME.
+                val deleted = try { connection.deleteSurroundingTextInCodePoints(1, 0) }
+                    catch (_: Throwable) { false }
+                if (!deleted) {
+                    val fallback = connection.deleteSurroundingText(1, 0)
+                    if (!fallback) {
+                        connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+                        connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+                    }
+                }
             }
-            log("backspace count=${count.coerceIn(1, 50)}")
+            connection.endBatchEdit()
+            log("backspace count=$n")
         } catch (e: Throwable) {
             error("backspace failed", e)
         }
