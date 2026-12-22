@@ -67,7 +67,7 @@ class GmIme : InputMethodService() {
 
     private fun applyHeight(percent: Int) {
         heightPercent = percent.coerceIn(22, 75)
-        inputRoot?.layoutParams = ViewGroup.LayoutParams(
+        inputRoot?.layoutParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             heightPx(heightPercent)
         )
@@ -100,7 +100,7 @@ class GmIme : InputMethodService() {
     private fun buildInputRoot(): View {
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.rgb(6, 9, 18))
-            layoutParams = ViewGroup.LayoutParams(
+            layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 heightPx(heightPercent)
             )
@@ -174,7 +174,13 @@ class GmIme : InputMethodService() {
     }
 
     private fun buildFallbackRoot(message: String): View {
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.rgb(6, 9, 18)) }
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.rgb(6, 9, 18))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                heightPx(heightPercent)
+            )
+        }
         inputRoot = root
         panelWeb = null
         fallbackShown = true
