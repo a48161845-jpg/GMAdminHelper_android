@@ -2,6 +2,9 @@ package ru.gmadmin
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -12,6 +15,12 @@ import android.view.inputmethod.InputMethodManager
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.os.Handler
+import android.os.Looper
+import android.graphics.Typeface
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 
 /** Экран приложения: запуск, настройки, правка причин и команд — всё в одной веб-странице (assets/app.html). */
@@ -20,8 +29,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        Cfg.apply(this)
-        try { Backup.tick(this) } catch (e: Throwable) {}
+        try { Cfg.apply(this) } catch (e: Throwable) { Diag.log(this, "Cfg.apply: " + android.util.Log.getStackTraceString(e)) }
+        try { Backup.tick(this) } catch (e: Throwable) { Diag.log(this, "Backup.tick: " + android.util.Log.getStackTraceString(e)) }
         window.statusBarColor = 0xFF0B0E14.toInt()
         val w = WebView(this)
         w.settings.javaScriptEnabled = true
@@ -33,9 +42,15 @@ class MainActivity : Activity() {
         w.settings.allowContentAccess = false
         w.settings.setGeolocationEnabled(false)
         w.setBackgroundColor(0xFF0B0E14.toInt())
+        w.webViewClient = object : WebViewClient() {
+            override fun onReceivedError(view: WebView, request: android.webkit.WebResourceRequest, error: android.webkit.WebResourceError) {
+                if (request.isForMainFrame) { Diag.log(this@MainActivity, "WebView: " + error.errorCode + " " + error.description); showDiagnosticsIfNeeded() }
+            }
+            override fun onPageFinished(view: WebView, url: String) { Handler(Looper.getMainLooper()).postDelayed({ showDiagnosticsIfNeeded() }, 500) }
+        }
         w.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(m: ConsoleMessage): Boolean {
-                if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) Diag.log(this@MainActivity, "JS приложения: " + m.message() + " (стр. " + m.lineNumber() + ")")
+                if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) { Diag.log(this@MainActivity, "JS ошибка: " + m.message() + " (стр. " + m.lineNumber() + ")"); Handler(Looper.getMainLooper()).post { showDiagnosticsIfNeeded() } }
                 return true
             }
         }
@@ -43,6 +58,27 @@ class MainActivity : Activity() {
         w.loadUrl("file:///android_asset/app.html")
         web = w
         setContentView(w)
+        Handler(Looper.getMainLooper()).postDelayed({ showDiagnosticsIfNeeded() }, 900)
+    }
+
+    private var isDiagDialogShowing = false
+
+    private fun showDiagnosticsIfNeeded() {
+        if (isFinishing || isDestroyed || isDiagDialogShowing) return
+        val logs = Diag.get(this)
+        if (logs.isBlank()) return
+        isDiagDialogShowing = true
+        val body = TextView(this).apply { text = logs; textSize = 12f; typeface = Typeface.MONOSPACE; setTextIsSelectable(true); setPadding(24, 16, 24, 16) }
+        AlertDialog.Builder(this).setTitle("Обнаружены ошибки приложения")
+            .setMessage("Полный сохранённый журнал ошибок. Скопируй его и отправь разработчику.")
+            .setView(ScrollView(this).apply { addView(body) })
+            .setPositiveButton("Скопировать все логи") { _, _ ->
+                try { (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("GM Admin Helper logs", logs)); Toast.makeText(this, "Все логи скопированы", Toast.LENGTH_LONG).show() }
+                catch (e: Throwable) { Diag.log(this, "копирование логов: " + android.util.Log.getStackTraceString(e)) }
+            }
+            .setNeutralButton("Очистить журнал") { _, _ -> Diag.clear(this) }
+            .setNegativeButton("Закрыть", null)
+            .setOnDismissListener { isDiagDialogShowing = false }.show()
     }
 
     private fun handleAct(name: String) {
