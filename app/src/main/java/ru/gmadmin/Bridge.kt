@@ -30,25 +30,48 @@ class Bridge(private val c: Context, private val m: String, private val onAct: (
     }
 
     // ---- данные (правила, команды, настройки) ----
-    /** Свежий релиз на GitHub: отдаёт сохранённый ответ, новый качает в фоне. Пусто — обновлений нет. */
+    /** Проверяет последний релиз GitHub и сразу возвращает свежий APK URL (без устаревшего кэша). */
     @Suppress("DEPRECATION")
     @JavascriptInterface fun update(): String {
         val repo = c.getString(R.string.update_repo)
         if (repo.isEmpty()) return ""
-        Thread {
-            try {
-                val con = java.net.URL("https://api.github.com/repos/$repo/releases/latest").openConnection()
-                con.connectTimeout = 7000; con.readTimeout = 7000
-                val o = JSONObject(con.getInputStream().bufferedReader().use { it.readText() })
-                val url = o.getJSONArray("assets").getJSONObject(0).getString("browser_download_url")
-                val code = o.getString("tag_name").removePrefix("v").toInt()
-                Cfg.set(c, "upd", JSONObject().put("code", code).put("url", url).put("notes", o.optString("body")).toString())
-            } catch (e: Exception) { }
-        }.start()
+        var con: java.net.HttpURLConnection? = null
         return try {
-            val s = Cfg.get(c, "upd")
-            if (JSONObject(s).getInt("code") > c.packageManager.getPackageInfo(c.packageName, 0).versionCode) s else ""
-        } catch (e: Exception) { "" }
+            con = (java.net.URL("https://api.github.com/repos/$repo/releases/latest").openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 5000
+                requestMethod = "GET"
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "GMAdminHelper-Android")
+            }
+            if (con.responseCode != java.net.HttpURLConnection.HTTP_OK) throw IllegalStateException("GitHub API: HTTP ${con.responseCode}")
+            val o = JSONObject(con.inputStream.bufferedReader().use { it.readText() })
+            val assets = o.optJSONArray("assets") ?: JSONArray()
+            var apkUrl = ""
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name")
+                val url = asset.optString("browser_download_url")
+                if (name.endsWith(".apk", ignoreCase = true) && url.startsWith("https://github.com/")) {
+                    apkUrl = url
+                    break
+                }
+            }
+            if (apkUrl.isEmpty()) throw IllegalStateException("В последнем релизе нет APK")
+            val code = o.optString("tag_name").removePrefix("v").toIntOrNull()
+                ?: throw IllegalStateException("Некорректный номер версии релиза")
+            val s = JSONObject().put("code", code).put("url", apkUrl).put("notes", o.optString("body")).toString()
+            Cfg.set(c, "upd", s)
+            if (code > c.packageManager.getPackageInfo(c.packageName, 0).versionCode) s else ""
+        } catch (e: Exception) {
+            Diag.log(c, "проверка обновления: " + (e.message ?: e.javaClass.simpleName))
+            try {
+                val cached = Cfg.get(c, "upd")
+                if (JSONObject(cached).getInt("code") > c.packageManager.getPackageInfo(c.packageName, 0).versionCode) cached else ""
+            } catch (_: Exception) { "" }
+        } finally {
+            con?.disconnect()
+        }
     }
 
     /** Скачивание запускается только после явного нажатия «Загрузить обновление». */
