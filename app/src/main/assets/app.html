@@ -920,6 +920,6 @@ function autoUpd(silent=false){if(updShown)return;let u=null;try{u=JSON.parse(A.
  WHATS.forEach(([title,desc],i)=>{const r=el('div','wi'),n=el('span','win',String(i+1)),x=el('div','wix');x.append(el('div','wit',title),el('div','wid',desc));r.append(n,x);b.append(r)});
  const d=$('#wTg');d.textContent='Загрузить обновление';d.onclick=()=>{if(!u.url){toast('Ссылка на обновление недоступна');return}toast('Загружаю обновление…');hideWhats();A.install(u.url)};$('#whats').classList.remove('hid')}
 /* Проверяем наличие новой версии автоматически; APK загружается только по кнопке в окне обновления. */
-autoUpd(true);setTimeout(()=>autoUpd(true),5000);
+autoUpd(true);
 render(true);
 </script></body></html>
