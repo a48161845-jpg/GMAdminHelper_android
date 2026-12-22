@@ -603,9 +603,8 @@ function fTrig(m){const c=el('div','card');formTop(m,ed.id?'Правка три�
   const L=gd('trig',[]),o={id:ed.id||uid('t'),n:n.value.trim(),match:mt.value.trim(),ans:an.value.trim().replace(/\n/g,' '),act:ac.value.trim(),on:ed.on!==false};
   const i=L.findIndex(z=>z.id===o.id);if(i>=0)L[i]=o;else L.push(o);sd('trig',L);ed=null;toast('Сохранено');render()})}
 function pRules(m){
- if(ed&&edKind==='trig')return fTrig(m);
  if(ed&&edKind==='rule')return fRule(m);if(ed&&edKind==='point')return fPoint(m);if(ed&&edKind==='bulk')return fBulk(m);
- const top=el('div','top');top.append(el('h2','','Правила'),btn('＋ Правило',()=>{ed={n:'',cat:rcat==='Все'?'':rcat,_new:1};edKind='rule';render(true)},'pri sm'));m.append(top);trigCard(m);
+ const top=el('div','top');top.append(el('h2','','Правила'),btn('＋ Правило',()=>{ed={n:'',cat:rcat==='Все'?'':rcat,_new:1};edKind='rule';render(true)},'pri sm'));m.append(top);
  const q=inp(rq,'поиск по пунктам и словам…');q.oninput=()=>{rq=q.value;draw()};m.append(q);
  const cs=el('div','cats');['Все',...catsOf(rules)].forEach(c=>{const k=c==='Все'?rules.length:rules.filter(r=>r.cat===c).length,b=el('button',c===rcat?'on':'',c+' · '+k);b.onclick=()=>{rcat=c;render()};cs.append(b)});m.append(cs);
  const box=el('div');m.append(box);
@@ -671,8 +670,9 @@ function fBulk(m){const ru=rules.find(x=>x.id===ed.rid);const c=el('div','card')
  formBar(m,'Добавить',()=>{const L=parsePoints(ta.value,ru);if(!L.length){toast('Пусто');return}L.forEach(p=>reasons.push(p));saveModel();ed=null;toast('Добавлено: '+L.length);render()})}
 /* ================= КОМАНДЫ И ОТВЕТЫ ================= */
 function pCmds(m){
- if(ed&&edKind==='cmd')return fCmd(m);if(ed&&edKind==='ans')return fAns(m);if(ed&&edKind==='btn')return fBtn(m);
+ if(ed&&edKind==='trig')return fTrig(m);if(ed&&edKind==='cmd')return fCmd(m);if(ed&&edKind==='ans')return fAns(m);if(ed&&edKind==='btn')return fBtn(m);
  const sg=el('div','seg');[['c','Команды'],['a','Ответы'],['p','Телепорт']].forEach(([k,t])=>{const b=el('button',k===csub?'on':'',t);b.onclick=()=>{csub=k;render()};sg.append(b)});m.append(sg);
+ trigCard(m);
  if(csub==='p')return pTp(m);if(csub==='a')return pAns(m);if(csub==='b')return pBtns(m);
  const top=el('div','top');top.append(el('h2','','Команды'),btn('＋ Команда',()=>{ed={lv:lvv,cat:'Общее',l:'',t:'/',rp:'',pun:'',_new:1};edKind='cmd';render(true)},'pri sm'));m.append(top);
  const L=el('div','chipsx');[1,2,3,4,5].forEach(n=>L.append(chip(n+' ур · '+cmds.filter(c=>+c.lv===n).length,()=>{lvv=n;render()},n===lvv)));m.append(L);
