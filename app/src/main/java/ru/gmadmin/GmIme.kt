@@ -144,19 +144,54 @@ class GmIme : InputMethodService() {
                 log("panel page started url=$url")
             }
 
+            override fun onPageCommitVisible(view: WebView, url: String) {
+                log("panel commit visible url=$url")
+            }
+
             override fun onPageFinished(view: WebView, url: String) {
-                panelReady = true
                 log("panel page loaded url=$url")
-                view.evaluateJavascript("window.gmReload&&gmReload()", null)
-                view.evaluateJavascript("window.gmShow&&gmShow()", null)
+                // onPageFinished ещё не означает, что JavaScript-панель действительно запустилась.
+                val bootCheck = """
+                    (function() {
+                      try {
+                        if (typeof window.gmReload !== 'function') {
+                          return JSON.stringify({bootError:'gmReload is missing',ready:document.readyState,
+                            app:!!document.getElementById('app'),scripts:Array.from(document.scripts).map(s=>s.src)});
+                        }
+                        window.gmReload();
+                        if (typeof window.gmShow === 'function') window.gmShow();
+                        return JSON.stringify({reload:'function',show:typeof window.gmShow,
+                          ready:document.readyState,app:!!document.getElementById('app'),
+                          body:!!document.body,bodyHeight:document.body?document.body.scrollHeight:0,
+                          appHeight:document.getElementById('app')?document.getElementById('app').clientHeight:0,
+                          scripts:Array.from(document.scripts).map(s=>s.src)});
+                      } catch(e) {
+                        return JSON.stringify({bootError:String(e),stack:e.stack||''});
+                      }
+                    })()
+                """.trimIndent()
+                view.evaluateJavascript(bootCheck) { result ->
+                    log("panel boot diagnostics=$result")
+                    if (result == null || result.contains("\\"bootError\\"") ||
+                        result.contains("\\"reload\\":\\"missing\\"") ||
+                        !result.contains("\\"reload\\":\\"function\\"")) {
+                        panelReady = false
+                        showFallback("Панель не запустилась. Подробности — в журнале диагностики.")
+                    } else {
+                        panelReady = true
+                        log("panel boot verified")
+                        view.postDelayed({
+                            log("panel view size=${view.width}x${view.height} root=${inputRoot?.width}x${inputRoot?.height} shown=${view.isShown}")
+                        }, 300)
+                    }
+                }
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) {
-                    Diag.log(this@GmIme, "IME/WebView error code=${error.errorCode} description=${error.description} url=${request.url}")
-                    main.post { showFallback("Не удалось загрузить панель GM. Работает резервная клавиатура.") }
-                } else {
-                    Diag.log(this@GmIme, "IME/WebView resource error code=${error.errorCode} url=${request.url}")
+                val detail = "IME/WebView error code=${error.errorCode} description=${error.description} url=${request.url} mainFrame=${request.isForMainFrame}"
+                Diag.log(this@GmIme, detail)
+                if (request.isForMainFrame || request.url.toString().endsWith("/core.js")) {
+                    main.post { showFallback("Не удалось запустить панель GM. Работает резервная клавиатура.") }
                 }
             }
 
@@ -438,13 +473,14 @@ class GmIme : InputMethodService() {
     }
 
     override fun onWindowHidden() {
-        log("onWindowHidden")
+        log("onWindowHidden package=${currentInputEditorInfo?.packageName} panelReady=$panelReady fallback=$fallbackShown connection=${currentInputConnection != null}")
         panelWeb?.evaluateJavascript("window.gmHide&&gmHide()", null)
         super.onWindowHidden()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
-        log("onFinishInputView finishing=$finishingInput queued=${Store.out.size}")
+        val info = currentInputEditorInfo
+        log("onFinishInputView finishing=$finishingInput queued=${Store.out.size} package=${info?.packageName} inputType=${info?.inputType} connection=${currentInputConnection != null} panelReady=$panelReady fallback=$fallbackShown root=${inputRoot?.width}x${inputRoot?.height} web=${panelWeb?.width}x${panelWeb?.height}")
         main.removeCallbacks(flushRunnable)
         Store.imeCommit = null
         Store.imeRaw = null
