@@ -384,11 +384,16 @@ const act=n=>{try{A&&A.act&&A.act(n)}catch(e){}};
 const openLink=u=>{u=String(u||'').trim();if(!/^https?:\/\//i.test(u)){toast('Сначала укажи ссылку на канал');return}try{if(A&&A.openLink)A.openLink(u);else window.open(u,'_blank')}catch(e){toast('Не удалось открыть ссылку')}};
 /* ---------- обновления: окно «Что нового» со ссылкой на Telegram-канал ---------- */
 const WHATS=[
- ['Новый дизайн','Приложение, клавиатура и всплывающие окна перерисованы: мягкие карточки, акцентная тема, плавающая навигация и живые оттенки под выбранную тему.'],
- ['Клавиатура без зависаний','Очередь ответов и команд больше не теряет хвост: следующая команда планируется сразу после каждой вставки, а фокус окна ответа корректно снимается перед закрытием и перестройкой окна.'],
- ['Кнопка «Ответить» привязана к ID','ID игрока подставляется автоматически: автор репорта или цель слежки. Вручную вводить ID больше не нужно даже в слежке без репорта.'],
- ['Обновления в Telegram','После обновления всплывает окно «Что нового» с кнопкой перехода в канал с обновлениями t.me/GMadmin_update. Ссылка на канал зашита в приложении.'],
- ['Окна и ответы','Переработаны окно ответа и панель слежки: компактнее, понятнее, быстрее. Кнопка «＋ ID» в клавиатуре сама подставляет ID из буфера обмена.']
+ ['Буфер обмена','Исправлено копирование и вставка текста.'],
+ ['Репорты и слежка','Кнопки отправляют ответы игроку. Добавлена кнопка «Уточните».'],
+ ['Компактное управление','Иконки редактирования и удаления стали компактнее.'],
+ ['Наказания по правилам','Исправлена выдача наказаний по пункту правил. Поддерживаются латинские команды jail, warn, mute, ban и sban.'],
+ ['Автоотправка','Добавлена тестовая автоотправка через Accessibility и dispatchGesture.'],
+ ['Клавиатура','Убраны зависания клавиатуры, удалена вкладка «Запросы», исправлен регистр поиска.'],
+ ['Реакции на ID','Добавлены реакции на ID в админ-чате с действиями «Слежу» и «ТП к игроку».'],
+ ['Триггеры репортов','Добавлены триггеры с ответами, автоматическими действиями и автоотправкой. Управление триггерами находится во вкладке «Команды».'],
+ ['Настройки','Настройки переработаны, исправлены вибрация и звук.'],
+ ['Обновления только вручную','Приложение больше не проверяет обновления автоматически при запуске. Проверка выполняется по кнопке, а загрузка начинается только после нажатия «Загрузить обновление».']
 ];
 let curVer='',updChecked=false;
 const updLink=()=>UPD_CH;
@@ -893,7 +898,7 @@ function pSet(m){
   const up=scard(H.about,'Обновления');
   srow(up,'Версия',curVer||'Покажется на телефоне',btn('Что нового',()=>{if(!curVer){try{curVer=JSON.parse(A.status()).ver||curVer}catch(e){}}showWhats()},'sm'));
   sw(up,'Окно «Что нового» после обновления','','whatsNew',true);
-  acts(up,btn('Открыть канал',()=>openUpdLink(),'pri'),btn('Проверить обновление',()=>{updShown=false;autoUpd();if(!updShown){toast('Проверяю…');setTimeout(()=>{autoUpd();if(!updShown)toast('Обновлений нет')},5000)}},'ghost'));
+  acts(up,btn('Открыть канал',()=>openUpdLink(),'pri'),btn('Проверить обновление',()=>{updShown=false;toast('Проверяю обновления…');autoUpd()},'ghost'));
   const ab2=scard(H.about,'Справка');
   srow(ab2,'Инструкция','',btn('Открыть',()=>{tab='g';gp='learn';gopen=null;render(true)},'sm'));
   let dt='';try{dt=A.diag()}catch(e){}const dp=el('pre','',dt||'Ошибок нет.');
@@ -909,9 +914,11 @@ window.addEventListener('focus',()=>{if(tab==='h')updSt();else if(tab==='s'&&!ed
 setInterval(updSt,1500);
 $('#wClose').onclick=hideWhats;$('#wClose2').onclick=hideWhats;$('#wTg').onclick=openUpdLink;$('#whats').onclick=e=>{if(e.target.id==='whats')hideWhats()};
 let updShown=false;
-function autoUpd(){if(updShown)return;let u=null;try{u=JSON.parse(A.update()||'null')}catch(e){}if(!u)return;updShown=true;
- $('#wv').textContent='Доступна новая версия';const b=$('#wb');b.innerHTML='';const t=el('div','wid',u.notes||'Исправления и улучшения');t.style.whiteSpace='pre-wrap';b.append(t);
- const d=$('#wTg');d.textContent='Загрузить обновление';d.onclick=()=>{toast('Загружаю обновление…');hideWhats();A.install(u.url)};$('#whats').classList.remove('hid')}
-autoUpd();setTimeout(autoUpd,5000);
+function autoUpd(){if(updShown)return;let u=null;try{u=JSON.parse(A.update()||'null')}catch(e){}
+ if(!u){toast('Обновлений нет');return}updShown=true;
+ $('#wv').textContent='Доступна новая версия';const b=$('#wb');b.innerHTML='';
+ WHATS.forEach(([title,desc],i)=>{const r=el('div','wi'),n=el('span','win',String(i+1)),x=el('div','wix');x.append(el('div','wit',title),el('div','wid',desc));r.append(n,x);b.append(r)});
+ const d=$('#wTg');d.textContent='Загрузить обновление';d.onclick=()=>{if(!u.url){toast('Ссылка на обновление недоступна');return}toast('Загружаю обновление…');hideWhats();A.install(u.url)};$('#whats').classList.remove('hid')}
+/* Проверка обновлений запускается только вручную из настроек. */
 render(true);
 </script></body></html>
