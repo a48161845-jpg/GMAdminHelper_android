@@ -27,6 +27,12 @@ class GmIme : InputMethodService() {
 
     override fun onEvaluateFullscreenMode(): Boolean = false
 
+    // Всегда разрешаем показ экранной клавиатуры, в том числе при подключённой физической клавиатуре.
+    override fun onEvaluateInputViewShown(): Boolean = true
+
+    // Не отклоняем запрос показа от игры/поля ввода как неявный.
+    override fun onShowInputRequested(flags: Int, configChange: Boolean): Boolean = true
+
     private fun heightPx(p: Int): Int = (resources.displayMetrics.heightPixels * p.coerceIn(22, 75) / 100f).toInt()
 
     /** Меняет высоту панели на лету (обычная панель и набор букв могут быть разной высоты). */
