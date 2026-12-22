@@ -155,8 +155,8 @@ class GmIme : InputMethodService() {
                     (function() {
                       try {
                         if (typeof window.gmReload !== 'function') {
-                          return JSON.stringify({bootError:'gmReload is missing',ready:document.readyState,
-                            app:!!document.getElementById('app'),scripts:Array.from(document.scripts).map(s=>s.src)});
+                          return {bootError:'gmReload is missing',ready:document.readyState,
+                            app:!!document.getElementById('app'),scripts:Array.from(document.scripts).map(s=>s.src)};
                         }
                         window.gmReload();
                         if (typeof window.gmShow === 'function') window.gmShow();
@@ -164,9 +164,9 @@ class GmIme : InputMethodService() {
                           ready:document.readyState,app:!!document.getElementById('app'),
                           body:!!document.body,bodyHeight:document.body?document.body.scrollHeight:0,
                           appHeight:document.getElementById('app')?document.getElementById('app').clientHeight:0,
-                          scripts:Array.from(document.scripts).map(s=>s.src)});
+                          scripts:Array.from(document.scripts).map(s=>s.src)};
                       } catch(e) {
-                        return JSON.stringify({bootError:String(e),stack:e.stack||''});
+                        return {bootError:String(e),stack:e.stack||''};
                       }
                     })()
                 """.trimIndent()
