@@ -655,7 +655,7 @@ function showMore(){
  const clipHead=el('div','pht','Буфер обмена');clipHead.style.marginTop='12px';b.append(clipHead);
  const clips=clipList();
  if(!clips.length)b.append(el('div','mu sm','Буфер пока пуст. Скопируй текст в игре — он появится здесь.'));
- clips.forEach(t=>{const r=el('div','clr');r.append(btn(t,()=>{putSeq([t],null,true);b.remove()},'cli'),btn('✕',()=>{sd('clip',clipList().filter(z=>z!==t));r.remove()},'sm'));b.append(r)});
+ clips.forEach(t=>{const r=el('div','clr');r.append(btn(t,x=>{putSeq([t],x,true);b.remove()},'cli'),btn('✕',()=>{sd('clip',clipList().filter(z=>z!==t));r.remove()},'sm'));b.append(r)});
  const trigHead=el('div','pht','Триггеры');trigHead.style.marginTop='14px';b.append(trigHead);
  const L=gd('trig',[]);
  if(!L.length)b.append(el('div','mu sm','Триггеров нет. Добавь в приложении: Правила.'));
