@@ -26,11 +26,11 @@ object Diag {
             synchronized(this) {
                 val p = c.getSharedPreferences("gmdata", Context.MODE_PRIVATE)
                 val t = SimpleDateFormat("dd.MM HH:mm:ss", Locale.US).format(Date())
-                val n = (p.getString("diag", "") + "\n[" + t + "] " + s).takeLast(6000)
+                val n = (p.getString("diag", "") + "\n[" + t + "] " + s).takeLast(60000)
                 p.edit().putString("diag", n).commit()      // commit: при падении apply() не успеет записать
             }
         } catch (e: Throwable) {}
     }
-    fun get(c: Context): String = Cfg.get(c, "diag").trim()
-    fun clear(c: Context) { Cfg.set(c, "diag", "") }
+    fun get(c: Context): String = try { c.getSharedPreferences("gmdata", Context.MODE_PRIVATE).getString("diag", "").orEmpty().trim() } catch (e: Throwable) { "Не удалось прочитать журнал: " + Log.getStackTraceString(e) }
+    fun clear(c: Context) { try { c.getSharedPreferences("gmdata", Context.MODE_PRIVATE).edit().remove("diag").commit() } catch (_: Throwable) {} }
 }
