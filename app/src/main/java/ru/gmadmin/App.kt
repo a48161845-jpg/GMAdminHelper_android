@@ -11,7 +11,7 @@ import java.util.Locale
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
-        try { Inbox.init(this) } catch (e: Throwable) {}
+        try { Inbox.init(this) } catch (e: Throwable) { Diag.log(this, "Inbox.init при запуске: " + Log.getStackTraceString(e)) }
         val old = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             try { Diag.log(this, "ПАДЕНИЕ " + t.name + ": " + Log.getStackTraceString(e)) } catch (x: Throwable) {}
