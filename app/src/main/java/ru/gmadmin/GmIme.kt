@@ -1,260 +1,536 @@
 package ru.gmadmin
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import android.graphics.Color
-import android.util.Log
-import android.widget.FrameLayout
-import android.widget.TextView
+import android.webkit.WebViewClient
 
 /**
- * Клавиатура GM: панель команд, репортов, правил и журнала + буквы. Пишет прямо в поле чата игры.
- * Если игра закрыла поле ввода, тексты остаются в очереди (Store.out) и вписываются по одному,
- * как только поле открыто снова.
+ * GM keyboard input method.
+ *
+ * The command panel remains in panel.html, but the IME itself is native:
+ * - the framework owns a stable FrameLayout input view;
+ * - the WebView is only a child, never the input view itself;
+ * - if WebView fails, a native typing keyboard is shown instead;
+ * - all IME lifecycle transitions are written to Diag.
  */
 class GmIme : InputMethodService() {
-    private var web: WebView? = null
-    private val h = Handler(Looper.getMainLooper())
-    private var pct = 0
+    private val main = Handler(Looper.getMainLooper())
+    private var inputRoot: FrameLayout? = null
+    private var panelWeb: WebView? = null
+    private var panelReady = false
+    private var fallbackShown = false
+    private var heightPercent = 38
+    private var flushWait = 0
+    private var lastSentAt = 0L
+    private var inputStartAt = 0L
+    private var admArmed = false
+    private var admEmpty = true
+    private var english = false
+    private var clipManager: ClipboardManager? = null
 
-    override fun onEvaluateFullscreenMode(): Boolean = false
+    private val flushRunnable = Runnable { flushNext() }
 
-    // Всегда разрешаем показ экранной клавиатуры, в том числе при подключённой физической клавиатуре.
-    override fun onEvaluateInputViewShown(): Boolean = true
+    private fun log(event: String) {
+        Diag.log(this, "IME/$event")
+    }
 
-    // Не отклоняем запрос показа от игры/поля ввода как неявный.
-    override fun onShowInputRequested(flags: Int, configChange: Boolean): Boolean = true
+    private fun error(event: String, error: Throwable) {
+        Diag.log(this, "IME/$event: " + Log.getStackTraceString(error))
+    }
 
-    private fun heightPx(p: Int): Int = (resources.displayMetrics.heightPixels * p.coerceIn(22, 75) / 100f).toInt()
+    private fun heightPx(percent: Int): Int {
+        val p = percent.coerceIn(22, 75)
+        return (resources.displayMetrics.heightPixels * p / 100f).toInt().coerceAtLeast(160)
+    }
 
-    /** Меняет высоту панели на лету (обычная панель и набор букв могут быть разной высоты). */
-    private fun setPct(p: Int) {
-        if (p.coerceIn(22, 75) == pct) return          // та же высота — не перестраиваем окно зря
-        pct = p.coerceIn(22, 75)
-        web?.let {
-            it.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, heightPx(pct))
-            it.requestLayout()
+    private fun applyHeight(percent: Int) {
+        heightPercent = percent.coerceIn(22, 75)
+        inputRoot?.layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            heightPx(heightPercent)
+        )
+        inputRoot?.requestLayout()
+        log("height=$heightPercent%")
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        log("onCreate package=$packageName sdk=${Build.VERSION.SDK_INT}")
+        try {
+            clipManager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipManager?.addPrimaryClipChangedListener(clipWatch)
+            log("clipboard listener attached")
+        } catch (e: Throwable) {
+            error("clipboard listener attach failed", e)
         }
     }
 
     override fun onCreateInputView(): View {
-        return try { buildPanel() } catch (e: Throwable) {
-            Diag.log(this, "клавиатура: " + Log.getStackTraceString(e))
-            TextView(this).apply {
-                text = "GM: ошибка панели. Открой приложение → Настройки → Диагностика"
-                setTextColor(Color.WHITE); setBackgroundColor(0xFF0B0E14.toInt()); setPadding(32, 32, 32, 32)
-                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, heightPx(Cfg.kbHeightPercent(this@GmIme)))
-            }
+        log("onCreateInputView")
+        return try {
+            buildInputRoot()
+        } catch (e: Throwable) {
+            error("create input view failed", e)
+            buildFallbackRoot("Не удалось создать панель: ${e.javaClass.simpleName}")
         }
     }
 
-    private fun buildPanel(): View {
-        val w = WebView(this)
-        w.webChromeClient = object : WebChromeClient() {
-            override fun onConsoleMessage(m: ConsoleMessage): Boolean {
-                if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) Diag.log(this@GmIme, "JS панели: " + m.message() + " (стр. " + m.lineNumber() + ")")
+    private fun buildInputRoot(): View {
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.rgb(6, 9, 18))
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                heightPx(heightPercent)
+            )
+        }
+        inputRoot = root
+        fallbackShown = false
+        panelReady = false
+
+        val web = WebView(this)
+        panelWeb = web
+        web.setBackgroundColor(Color.rgb(6, 9, 18))
+        web.settings.javaScriptEnabled = true
+        web.settings.domStorageEnabled = true
+        web.settings.textZoom = 100
+        web.settings.allowFileAccess = true
+        web.settings.allowContentAccess = false
+        web.settings.allowFileAccessFromFileURLs = false
+        web.settings.allowUniversalAccessFromFileURLs = false
+        web.isLongClickable = false
+        web.addJavascriptInterface(Bridge(this, "kb"), "Android")
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                val line = "IME/JS ${message.messageLevel()}: ${message.message()} line=${message.lineNumber()}"
+                Diag.log(this@GmIme, line)
+                if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                    main.post { showFallback("Ошибка JavaScript панели. Подробности записаны в журнал.") }
+                }
                 return true
             }
         }
-        w.webViewClient = object : android.webkit.WebViewClient() {
-            /** Система выгрузила движок панели: без этого клавиатура «умирала» — собираем заново. */
+        web.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                log("panel page started url=$url")
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                panelReady = true
+                log("panel page loaded url=$url")
+                view.evaluateJavascript("window.gmReload&&gmReload()", null)
+                view.evaluateJavascript("window.gmShow&&gmShow()", null)
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (request.isForMainFrame) {
+                    Diag.log(this@GmIme, "IME/WebView error code=${error.errorCode} description=${error.description} url=${request.url}")
+                    main.post { showFallback("Не удалось загрузить панель GM. Работает резервная клавиатура.") }
+                } else {
+                    Diag.log(this@GmIme, "IME/WebView resource error code=${error.errorCode} url=${request.url}")
+                }
+            }
+
             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
-                Diag.log(this@GmIme, "панель перезапущена после сбоя WebView")
-                (view.parent as? ViewGroup)?.removeView(view)
-                view.destroy(); web = null; pct = 0
-                h.post { setInputView(onCreateInputView()) }
+                log("WebView renderer gone crashed=${detail.didCrash()} priority=${detail.rendererPriorityAtExit()}")
+                main.post { showFallback("WebView завершился с ошибкой. Используй резервную клавиатуру.") }
                 return true
             }
         }
-        w.settings.javaScriptEnabled = true
-        w.settings.textZoom = 100
-        w.settings.domStorageEnabled = true
-        w.settings.allowFileAccessFromFileURLs = false
-        w.settings.allowUniversalAccessFromFileURLs = false
-        w.settings.allowContentAccess = false
-        w.isLongClickable = false
-        w.setBackgroundColor(0xFF0B0E14.toInt())
-        w.addJavascriptInterface(Bridge(this, "kb"), "Android")
-        w.loadUrl("file:///android_asset/panel.html")
-        pct = Cfg.kbHeightPercent(this)
-        w.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, heightPx(pct))
-        // полоса навигации под панелью в цвет панели — не выглядит как пустое место под клавиатурой
-        try { window?.window?.navigationBarColor = 0xFF0B0E14.toInt() } catch (e: Exception) {}
-        web = w
-        return w
-    }
 
-    private val commitFn: (String, Boolean) -> Unit = { t, send ->
+        root.addView(web, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            heightPx(heightPercent)
+        ))
         try {
-            val ic = currentInputConnection
-            if (ic != null) { ic.commitText(t, 1); if (send) pressEnter() }
-        } catch (e: Throwable) { Diag.log(this, "вставка в чат: " + e.message) }
+            window?.window?.navigationBarColor = Color.rgb(6, 9, 18)
+        } catch (e: Throwable) {
+            error("navigation bar color failed", e)
+        }
+        web.loadUrl("file:///android_asset/panel.html")
+        log("WebView created; loading panel.html")
+        return root
     }
 
-    private val flushRun = Runnable { flushNext() }
-    private var flushWait = 0
-    private var lastSentAt = 0L
-    private var inputStartAt = 0L
-    private fun scheduleFlush(d: Long) { h.removeCallbacks(flushRun); h.postDelayed(flushRun, maxOf(0L, d)) }
-    /** Разбудить очередь, как только поле снова готово (например, после скрытия окна с клавиатурой). */
-    private fun nudgeFlush() { if (Store.imeCommit != null && Store.out.isNotEmpty()) scheduleFlush(180) }
+    private fun buildFallbackRoot(message: String): View {
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.rgb(6, 9, 18)) }
+        inputRoot = root
+        panelWeb = null
+        fallbackShown = true
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(6, 5, 6, 5)
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val status = TextView(this).apply {
+            text = message
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            typeface = Typeface.DEFAULT
+            maxLines = 2
+        }
+        header.addView(status, LinearLayout.LayoutParams(0, 40, 1f))
+        val retry = Button(this).apply {
+            text = "↻"
+            setOnClickListener { log("fallback retry pressed"); rebuildPanel() }
+        }
+        header.addView(retry, LinearLayout.LayoutParams(48, 40))
+        column.addView(header)
 
-    /**
-     * Вписывает следующий текст из очереди. Команда уходит из очереди только после того, как вписана.
-     * Между командами цепочки — пауза Store.gap; сразу после открытия поля — 0,2 с на подготовку игры.
-     * Никаких чтений текста поля: это синхронные вызовы в процесс игры (до 2 секунд ожидания), из-за них клавиатура зависала.
-     * Если игра закрывает чат после отправки, остаток цепочки ждёт следующего открытия поля и допечатывается сам.
-     */
+        val rows = if (english) {
+            listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
+        } else {
+            listOf("йцукенгшщзх", "фывапролджэ", "ячсмитьбю")
+        }
+        rows.forEachIndexed { index, chars ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            if (index == 2) {
+                addKey(row, "⇧", 0.9f) { english = !english; showFallback("Раскладка переключена") }
+            }
+            chars.forEach { ch ->
+                addKey(row, ch.toString(), 1f) { commitRaw(ch.toString()) }
+            }
+            if (index == 2) addKey(row, "⌫", 1.1f) { backspace(1) }
+            column.addView(row, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            ).apply { bottomMargin = 3 })
+        }
+
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        addKey(bottom, "?123", 1f) { english = !english; showFallback("Раскладка переключена") }
+        addKey(bottom, ",", 0.7f) { commitRaw(",") }
+        addKey(bottom, "Пробел", 3.2f) { commitRaw(" ") }
+        addKey(bottom, ".", 0.7f) { commitRaw(".") }
+        addKey(bottom, "↵", 1.1f) { pressEnter() }
+        column.addView(bottom, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+        root.addView(column, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        log("native fallback shown: $message")
+        return root
+    }
+
+    private fun addKey(row: LinearLayout, label: String, weight: Float, action: () -> Unit) {
+        val button = Button(this).apply {
+            text = label
+            textSize = if (label.length > 1) 11f else 17f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(29, 42, 69))
+            setPadding(0, 0, 0, 0)
+            setOnClickListener {
+                try { action() } catch (e: Throwable) { error("native key '$label' failed", e) }
+            }
+        }
+        row.addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight).apply {
+            marginStart = 2
+            marginEnd = 2
+        })
+    }
+
+    private fun showFallback(message: String) {
+        if (fallbackShown || inputRoot == null) return
+        log("switching to native fallback: $message")
+        try {
+            panelWeb?.let { old ->
+                (old.parent as? ViewGroup)?.removeView(old)
+                old.stopLoading()
+                old.removeJavascriptInterface("Android")
+                old.destroy()
+            }
+        } catch (e: Throwable) {
+            error("WebView destroy failed", e)
+        }
+        panelWeb = null
+        val replacement = buildFallbackRoot(message)
+        inputRoot = replacement as? FrameLayout
+        setInputView(replacement)
+    }
+
+    private fun rebuildPanel() {
+        try {
+            panelWeb?.let { it.stopLoading(); it.destroy() }
+            panelWeb = null
+            inputRoot = null
+            fallbackShown = false
+            val view = buildInputRoot()
+            setInputView(view)
+            log("panel rebuilt")
+        } catch (e: Throwable) {
+            error("panel rebuild failed", e)
+            showFallback("Ошибка перезапуска панели")
+        }
+    }
+
+    private fun commitRaw(text: String) {
+        val connection = currentInputConnection
+        if (connection == null) {
+            log("commit ignored: inputConnection=null length=${text.length}")
+            return
+        }
+        try {
+            connection.commitText(text, 1)
+            admEmpty = false
+            log("commit ok length=${text.length}")
+        } catch (e: Throwable) {
+            error("commitText failed", e)
+        }
+    }
+
+    private val commitFn: (String, Boolean) -> Unit = { text, send ->
+        commitRaw(text)
+        if (send) pressEnter()
+    }
+
+    private fun scheduleFlush(delay: Long) {
+        main.removeCallbacks(flushRunnable)
+        main.postDelayed(flushRunnable, delay.coerceAtLeast(0))
+    }
+
+    private fun nudgeFlush() {
+        if (Store.imeCommit != null && Store.out.isNotEmpty()) scheduleFlush(180)
+    }
+
     private fun flushNext() {
-        h.removeCallbacks(flushRun)
+        main.removeCallbacks(flushRunnable)
         if (Store.imeCommit == null || Store.out.isEmpty()) return
         val now = System.currentTimeMillis()
         val settle = 200 - (now - inputStartAt)
         if (settle > 0) { scheduleFlush(settle); return }
         val since = now - lastSentAt
         if (since < Store.gap) { scheduleFlush(Store.gap - since); return }
-        val ic = currentInputConnection
-        if (ic == null) { if (flushWait++ < 60) scheduleFlush(150); return }
+        val connection = currentInputConnection
+        if (connection == null) {
+            if (flushWait++ < 60) scheduleFlush(150) else log("outbox paused: inputConnection remained null")
+            return
+        }
         flushWait = 0
-        val item = Store.out[0]
-        try { ic.commitText(item.first, 1) } catch (e: Throwable) { Diag.log(this, "вставка в чат: " + e.message); scheduleFlush(200); return }
-        Store.out.removeAt(0)
-        admEmpty = false
+        val item = Store.out.firstOrNull() ?: return
+        try {
+            connection.commitText(item.first, 1)
+            Store.out.remove(item)
+            admEmpty = false
+            log("outbox commit ok length=${item.first.length} remaining=${Store.out.size}")
+        } catch (e: Throwable) {
+            error("outbox commit failed", e)
+            scheduleFlush(200)
+            return
+        }
         if (item.second) {
-            try { pressEnter() } catch (e: Throwable) { Diag.log(this, "отправка в чат: " + e.message) }
-            lastSentAt = System.currentTimeMillis(); admEmpty = true
+            pressEnter()
+            lastSentAt = System.currentTimeMillis()
+            admEmpty = true
         }
         Store.onOutbox?.invoke(Store.out.isNotEmpty())
-        // следующее из очереди планируем всегда — и после команды с отправкой, и после текста без отправки:
-        // иначе хвост цепочки мог потеряться до следующего открытия поля
-        if (Store.out.isNotEmpty()) {
-            if (item.second) scheduleFlush(Store.gap.toLong()) else scheduleFlush(120)
-        } else if (item.second) admRearm(450)
+        if (Store.out.isNotEmpty()) scheduleFlush(if (item.second) Store.gap.toLong() else 120)
+        else if (item.second) admRearm(450)
     }
 
-    /** Стирает весь текст в поле: сначала через удаление вокруг курсора, запасной путь — «выделить всё» и Delete. */
     private fun clearAll() {
-        val ic = currentInputConnection ?: return
+        val connection = currentInputConnection ?: run { log("clear ignored: inputConnection=null"); return }
         try {
-            ic.beginBatchEdit()
-            ic.deleteSurroundingText(10000, 10000)                     // без чтения поля: просто «стереть всё вокруг курсора»
-            ic.performContextMenuAction(android.R.id.selectAll)         // и на случай нестандартного поля — выделить всё и Delete
-            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
-            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
-            ic.endBatchEdit()
-        } catch (e: Throwable) { Diag.log(this, "очистка поля: " + e.message) }
-        admEmpty = true
+            connection.beginBatchEdit()
+            connection.deleteSurroundingText(10000, 10000)
+            connection.performContextMenuAction(android.R.id.selectAll)
+            connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+            connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+            connection.endBatchEdit()
+            admEmpty = true
+            log("clear field done")
+        } catch (e: Throwable) {
+            error("clear field failed", e)
+        }
+    }
+
+    override fun onBindInput() {
+        super.onBindInput()
+        log("onBindInput")
+    }
+
+    override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(info, restarting)
+        val packageName = info?.packageName ?: "null"
+        log("onStartInput package=$packageName restarting=$restarting inputType=${info?.inputType} imeOptions=${info?.imeOptions}")
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        val foreign = info?.packageName != packageName          // поле игры, а не наше приложение
-        inputStartAt = System.currentTimeMillis(); flushWait = 0; admEmpty = true
-        Store.imeRaw = { t ->
-            if (Store.admPrefix.isNotEmpty() && admArmed) { if (t.startsWith("/")) admArmed = false else admInsert() }
-            currentInputConnection?.commitText(t, 1)
-            admEmpty = false
+        val foreign = info?.packageName != packageName
+        inputStartAt = System.currentTimeMillis()
+        flushWait = 0
+        admEmpty = true
+        log("onStartInputView package=${info?.packageName} foreign=$foreign restarting=$restarting connection=${currentInputConnection != null}")
+
+        Store.imeRaw = { text ->
+            if (Store.admPrefix.isNotEmpty() && admArmed) {
+                if (text.startsWith("/")) admArmed = false else admInsert()
+            }
+            commitRaw(text)
         }
-        Store.imeAdm = { on -> if (on) { admArmed = true; admInsert() } else admArmed = false }
-        Store.imeDelete = { n -> backspace(n) }
+        Store.imeAdm = { enabled ->
+            if (enabled) { admArmed = true; admInsert() } else admArmed = false
+        }
+        Store.imeDelete = { count -> backspace(count) }
         Store.imeEnter = { pressEnter(); admEmpty = true; admRearm(350) }
         Store.imeClear = { clearAll(); admRearm(200) }
-        Store.imeResize = { p -> setPct(p) }
+        Store.imeResize = { percent -> main.post { applyHeight(percent) } }
         Store.imeCommit = if (foreign) commitFn else null
-        val fl: () -> Unit = { scheduleFlush(250) }
-        Store.imeFlush = if (foreign) fl else null
-        setPct(Cfg.kbHeightPercent(this))
+        Store.imeFlush = if (foreign) ({ scheduleFlush(250) }) else null
+        applyHeight(Cfg.kbHeightPercent(this))
         if (foreign) admRearm(300)
-        clipWatch.onPrimaryClipChanged()            // подхватить то, что скопировали, пока клавиатура была закрыта
+        try { clipWatch.onPrimaryClipChanged() } catch (e: Throwable) { error("clipboard initial read failed", e) }
         if (foreign && Store.out.isNotEmpty()) scheduleFlush(250)
-        web?.evaluateJavascript("window.gmReload&&gmReload()", null)
+        panelWeb?.evaluateJavascript("window.gmReload&&gmReload()", null)
     }
 
-    /** Любое изменение окна ввода (в т.ч. когда игра вернула поле после касания оверлея) — проверяем очередь. */
     override fun onWindowShown() {
         super.onWindowShown()
-        web?.evaluateJavascript("window.gmShow&&gmShow()", null)
+        log("onWindowShown connection=${currentInputConnection != null} panelReady=$panelReady fallback=$fallbackShown")
+        panelWeb?.evaluateJavascript("window.gmShow&&gmShow()", null)
         nudgeFlush()
     }
 
     override fun onWindowHidden() {
+        log("onWindowHidden")
+        panelWeb?.evaluateJavascript("window.gmHide&&gmHide()", null)
         super.onWindowHidden()
-        web?.evaluateJavascript("window.gmHide&&gmHide()", null)      // скрытая клавиатура ничего не опрашивает и не повторяет стирание
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        log("onFinishInputView finishing=$finishingInput queued=${Store.out.size}")
+        main.removeCallbacks(flushRunnable)
+        Store.imeCommit = null
+        Store.imeRaw = null
+        Store.imeDelete = null
+        Store.imeEnter = null
+        Store.imeFlush = null
+        Store.imeClear = null
+        Store.imeResize = null
         super.onFinishInputView(finishingInput)
-        h.removeCallbacksAndMessages(null)
-        Store.imeCommit = null; Store.imeRaw = null; Store.imeDelete = null; Store.imeEnter = null; Store.imeFlush = null
-        Store.imeClear = null; Store.imeResize = null
-        if (Store.out.isNotEmpty()) ReportService.inst?.openChat(600)     // игра закрыла чат, а команды ещё остались
+        if (Store.out.isNotEmpty()) ReportService.inst?.openChat(600)
     }
 
-    /** Стирание: настоящее нажатие Delete (работает и в нестандартных полях игры; выделенный текст убирается тем же нажатием). Без чтений поля — оно не блокирует клавиатуру. */
-    private fun backspace(n: Int) {
-        val ic = currentInputConnection ?: return
+    override fun onUnbindInput() {
+        log("onUnbindInput")
+        super.onUnbindInput()
+    }
+
+    private fun backspace(count: Int) {
+        val connection = currentInputConnection ?: run { log("backspace ignored: inputConnection=null"); return }
         try {
-            for (i in 0 until n.coerceIn(1, 50)) {
-                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
-                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+            repeat(count.coerceIn(1, 50)) {
+                connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+                connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
             }
-        } catch (e: Throwable) { Diag.log(this, "стирание: " + e.message) }
-    }
-
-    private var admArmed = false
-    private var admEmpty = true          // поле считается пустым после открытия, отправки и очистки — без чтения поля
-    /** Режим «писать в админ-чат»: в пустое поле сама встаёт команда (например «/a »). */
-    private fun admInsert() {
-        val p = Store.admPrefix
-        if (p.isEmpty() || !admArmed || Store.out.isNotEmpty()) return      // пока идёт цепочка команд — не вмешиваемся
-        val ic = currentInputConnection ?: return
-        admArmed = false
-        if (admEmpty) { ic.commitText("$p ", 1); admEmpty = false }
-    }
-    private fun admRearm(delay: Long) {
-        if (Store.admPrefix.isEmpty()) return
-        admArmed = true
-        h.postDelayed({ admInsert() }, delay)
-    }
-
-    private fun pressEnter() {
-        val ic = currentInputConnection ?: return
-        val a = (currentInputEditorInfo?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
-        if (a != EditorInfo.IME_ACTION_NONE && a != EditorInfo.IME_ACTION_UNSPECIFIED) ic.performEditorAction(a)
-        else {
-            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+            log("backspace count=${count.coerceIn(1, 50)}")
+        } catch (e: Throwable) {
+            error("backspace failed", e)
         }
     }
 
-    /* буфер: клавиатура по умолчанию видит каждое копирование, даже когда закрыта */
-    private val clipWatch = android.content.ClipboardManager.OnPrimaryClipChangedListener {
-        try {
-            val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            val secret = cm.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true   // пароли не запоминаем
-            val t = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
-            if (!secret && t.isNotEmpty() && t.length <= 1000) {
-                val old = try { org.json.JSONArray(Cfg.get(this, "clip")) } catch (e: Exception) { org.json.JSONArray() }
-                val list = org.json.JSONArray().put(t)
-                for (i in 0 until old.length()) if (list.length() < 30 && old.getString(i) != t) list.put(old.getString(i))
-                Cfg.set(this, "clip", list.toString())
-            }
-        } catch (e: Exception) { }
+    private fun admInsert() {
+        val prefix = Store.admPrefix
+        if (prefix.isEmpty() || !admArmed || Store.out.isNotEmpty()) return
+        val connection = currentInputConnection ?: run { log("admin prefix delayed: inputConnection=null"); return }
+        admArmed = false
+        if (admEmpty) {
+            connection.commitText("$prefix ", 1)
+            admEmpty = false
+            log("admin prefix inserted")
+        }
     }
 
-    override fun onCreate() {
-        super.onCreate()
-        (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).addPrimaryClipChangedListener(clipWatch)
+    private fun admRearm(delay: Long) {
+        if (Store.admPrefix.isEmpty()) return
+        admArmed = true
+        main.postDelayed({ admInsert() }, delay)
+    }
+
+    private fun pressEnter() {
+        val connection = currentInputConnection ?: run { log("enter ignored: inputConnection=null"); return }
+        try {
+            val action = (currentInputEditorInfo?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
+            val ok = if (action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
+                connection.performEditorAction(action)
+            } else {
+                connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+            }
+            log("enter sent action=$action result=$ok")
+        } catch (e: Throwable) {
+            error("enter failed", e)
+        }
+    }
+
+    private val clipWatch = ClipboardManager.OnPrimaryClipChangedListener {
+        try {
+            val manager = clipManager ?: return@OnPrimaryClipChangedListener
+            val secret = manager.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true
+            val text = manager.primaryClip?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+            if (!secret && text.isNotEmpty() && text.length <= 1000) {
+                val old = try { org.json.JSONArray(Cfg.get(this, "clip")) } catch (_: Throwable) { org.json.JSONArray() }
+                val updated = org.json.JSONArray().put(text)
+                for (i in 0 until old.length()) {
+                    if (updated.length() < 30 && old.optString(i) != text) updated.put(old.optString(i))
+                }
+                Cfg.set(this, "clip", updated.toString())
+                log("clipboard item stored length=${text.length}")
+            } else if (secret) {
+                log("clipboard sensitive item ignored")
+            }
+        } catch (e: Throwable) {
+            error("clipboard listener failed", e)
+        }
     }
 
     override fun onDestroy() {
-        (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).removePrimaryClipChangedListener(clipWatch); web?.destroy(); web = null; super.onDestroy() }
+        log("onDestroy")
+        main.removeCallbacksAndMessages(null)
+        try { clipManager?.removePrimaryClipChangedListener(clipWatch) } catch (e: Throwable) { error("clipboard listener detach failed", e) }
+        clipManager = null
+        try {
+            panelWeb?.stopLoading()
+            panelWeb?.removeJavascriptInterface("Android")
+            panelWeb?.destroy()
+        } catch (e: Throwable) {
+            error("WebView destroy failed", e)
+        }
+        panelWeb = null
+        inputRoot = null
+        super.onDestroy()
+    }
 }
