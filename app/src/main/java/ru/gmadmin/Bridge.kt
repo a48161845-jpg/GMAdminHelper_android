@@ -51,26 +51,74 @@ class Bridge(private val c: Context, private val m: String, private val onAct: (
         } catch (e: Exception) { "" }
     }
 
+    /** Скачивание запускается только после явного нажатия «Загрузить обновление». */
     @JavascriptInterface fun install(u: String) {
-        if (!u.startsWith("https://github.com/")) return
+        val url = u.trim()
+        if (!url.startsWith("https://github.com/") || !url.endsWith(".apk")) {
+            h.post { android.widget.Toast.makeText(c, "Некорректная ссылка на APK", android.widget.Toast.LENGTH_LONG).show() }
+            return
+        }
+        // Android требует отдельно разрешить установку APK для конкретного приложения.
+        if (android.os.Build.VERSION.SDK_INT >= 26 && !c.packageManager.canRequestPackageInstalls()) {
+            h.post {
+                android.widget.Toast.makeText(c, "Разреши установку неизвестных приложений для GM Admin Helper и нажми загрузку ещё раз", android.widget.Toast.LENGTH_LONG).show()
+                try {
+                    c.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        android.net.Uri.parse("package:" + c.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (e: Throwable) { Diag.log(c, "настройка установки APK: " + e.message) }
+            }
+            return
+        }
+        h.post { android.widget.Toast.makeText(c, "Начинаю загрузку обновления…", android.widget.Toast.LENGTH_SHORT).show() }
         Thread {
+            var downloadId = -1L
             try {
                 val dm = c.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
-                val id = dm.enqueue(android.app.DownloadManager.Request(android.net.Uri.parse(u))
-                    .setTitle("Обновление GM Admin Helper").setMimeType("application/vnd.android.package-archive")
-                    .setDestinationInExternalFilesDir(c, null, "update-" + System.currentTimeMillis() + ".apk"))
+                val request = android.app.DownloadManager.Request(android.net.Uri.parse(url))
+                    .setTitle("Обновление GM Admin Helper")
+                    .setDescription("Загрузка APK")
+                    .setMimeType("application/vnd.android.package-archive")
+                    .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                    .setAllowedOverMetered(true)
+                    .setAllowedOverRoaming(true)
+                    .setDestinationInExternalFilesDir(c, null, "update-" + System.currentTimeMillis() + ".apk")
+                downloadId = dm.enqueue(request)
+                var completed = false
                 for (i in 1..300) {
                     Thread.sleep(1000)
-                    val file = dm.getUriForDownloadedFile(id) ?: continue
-                    h.post {
-                        try {
-                            c.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(file, "application/vnd.android.package-archive")
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                        } catch (e: Exception) { }
+                    dm.query(android.app.DownloadManager.Query().setFilterById(downloadId)).use { cursor ->
+                        if (!cursor.moveToFirst()) throw IllegalStateException("Загрузка не найдена в Download Manager")
+                        when (cursor.getInt(cursor.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_STATUS))) {
+                            android.app.DownloadManager.STATUS_SUCCESSFUL -> completed = true
+                            android.app.DownloadManager.STATUS_FAILED -> {
+                                val reason = cursor.getInt(cursor.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_REASON))
+                                throw IllegalStateException("Download Manager: ошибка $reason")
+                            }
+                        }
                     }
-                    break
+                    if (completed) break
                 }
-            } catch (e: Exception) { }
+                if (!completed) throw IllegalStateException("Истекло время ожидания загрузки")
+                val file = dm.getUriForDownloadedFile(downloadId)
+                    ?: throw IllegalStateException("APK загружен, но Android не вернул файл")
+                h.post {
+                    try {
+                        val intent = Intent(Intent.ACTION_VIEW)
+                            .setDataAndType(file, "application/vnd.android.package-archive")
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        c.startActivity(intent)
+                    } catch (e: Throwable) {
+                        Diag.log(c, "запуск установщика APK: " + e.message)
+                        android.widget.Toast.makeText(c, "Не удалось открыть установщик: " + (e.message ?: "ошибка"), android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+            } catch (e: Throwable) {
+                if (downloadId != -1L) try {
+                    (c.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager).remove(downloadId)
+                } catch (_: Throwable) {}
+                Diag.log(c, "обновление APK: " + (e.message ?: e.javaClass.simpleName))
+                h.post { android.widget.Toast.makeText(c, "Не удалось загрузить обновление: " + (e.message ?: "ошибка"), android.widget.Toast.LENGTH_LONG).show() }
+            }
         }.start()
     }
 
