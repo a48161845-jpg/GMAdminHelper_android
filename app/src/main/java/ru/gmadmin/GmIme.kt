@@ -172,9 +172,9 @@ class GmIme : InputMethodService() {
                 """.trimIndent()
                 view.evaluateJavascript(bootCheck) { result ->
                     log("panel boot diagnostics=$result")
-                    if (result == null || result.contains("\\"bootError\\"") ||
-                        result.contains("\\"reload\\":\\"missing\\"") ||
-                        !result.contains("\\"reload\\":\\"function\\"")) {
+                    if (result == null || result.contains("\"bootError\"") ||
+                        result.contains("\"reload\":\"missing\"") ||
+                        !result.contains("\"reload\":\"function\"")) {
                         panelReady = false
                         showFallback("Панель не запустилась. Подробности — в журнале диагностики.")
                     } else {
