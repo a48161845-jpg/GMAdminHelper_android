@@ -263,7 +263,7 @@ html,body{background:var(--bg);color:var(--tx)}
 .key.w{background:linear-gradient(180deg,#16203a,#101829);color:#b9c5df}
 .key.w:active{background:var(--acb);color:#fff}
 .key.on,.key.pri{background:linear-gradient(180deg,#ffffff26,transparent 55%),var(--acb);border-color:var(--acg2);color:#fff}
-.key.lk{background:linear-gradient(180deg,var(--ac),var(--acb));color:#04121a}
+.key.lk{background:linear-gradient(180deg,var(--ac),var(--acb));color:#04121a}.key.pressed,.key:active{background:linear-gradient(180deg,var(--acb),var(--acb))!important;border-color:var(--acg2)!important;color:#fff;transform:translateY(1px);box-shadow:0 0 0 2px var(--acs),0 0 12px var(--acg)!important}
 .sheet{background:radial-gradient(440px 250px at 0% 0%,var(--acg),transparent 72%),var(--bg);padding:7px}
 .shtop{gap:6px}
 .shlbl{color:var(--ac)}
@@ -427,7 +427,12 @@ const KL={ru:['йцукенгшщзхъ','фывапролджэ','ячсмит�
 /* Клавиатура строится один раз на раскладку; регистр букв меняется на месте (без пересборки) — нет задержки при наборе */
 let bsT,bsI;const bsStop=()=>{clearTimeout(bsT);clearInterval(bsI)};
 function drawKbd(host,inSheet){bsStop();host.innerHTML='';const LK=[];const row=a=>{const d=el('div','kr');a.forEach(x=>d.append(x));host.append(d)};
- const key=(c,f,cl)=>{const b=el('button','key '+(cl||''),c);b.type='button';b.onclick=()=>{tapFx();(f||(()=>press(c)))()};return b};
+ const key=(c,f,cl)=>{const b=el('button','key '+(cl||''),c);b.type='button';let flashTimer=0;
+  const flash=()=>{b.classList.add('pressed');clearTimeout(flashTimer);flashTimer=setTimeout(()=>b.classList.remove('pressed'),115)};
+  b.addEventListener('pointerdown',flash,{passive:true});
+  b.addEventListener('pointercancel',()=>b.classList.remove('pressed'));
+  b.addEventListener('pointerleave',()=>b.classList.remove('pressed'));
+  b.onclick=()=>{flash();tapFx();(f||(()=>press(c)))()};return b};
  const U=c=>kb.shift?c.toUpperCase():c;
  const relabel=()=>{LK.forEach(([b,c])=>{b.textContent=U(c)});if(shb){shb.textContent=kb.shift===2?'⇪':'⇧';shb.className='key w'+(kb.shift===1?' on':kb.shift===2?' lk':'')}};
  let shb=null;
@@ -440,9 +445,13 @@ function drawKbd(host,inSheet){bsStop();host.innerHTML='';const LK=[];const row=
  else{const L=KL[kb.lang];row(L[0].split('').map(lk));row(L[1].split('').map(lk));
   shb=key('⇧',()=>{kb.shift=(kb.shift+1)%3;relabel()},'w');row([shb,...L[2].split('').map(lk),bsk()]);relabel()}
  row([key(kb.sym?'ABC':'123',()=>{kb.sym=!kb.sym;redraw()},'w'),key(kb.lang==='ru'?'RU':'EN',()=>{kb.lang=kb.lang==='ru'?'en':'ru';redraw()},'w'),key('/',()=>typeChar('/')),key(',',()=>typeChar(',')),key('␣',()=>typeChar(' '),'sp'),key('.',()=>typeChar('.')),key('_',()=>typeChar('_')),key('⏎',typeEnter,'w pri')]);
- function bsk(){const b=el('button','key w','⌫');b.type='button';
-  b.onclick=()=>{tapFx();typeDel()};return b}}
-function tapFx(){if(cfg.kvib||cfg.ksnd)setTimeout(()=>{try{A.tap(cfg.kvib||0,!!cfg.ksnd)}catch(e){}},0)}
+ function bsk(){const b=el('button','key w','⌫');b.type='button';let timer=0;
+  const flash=()=>{b.classList.add('pressed');clearTimeout(timer);timer=setTimeout(()=>b.classList.remove('pressed'),115)};
+  b.addEventListener('pointerdown',flash,{passive:true});
+  b.addEventListener('pointercancel',()=>b.classList.remove('pressed'));
+  b.addEventListener('pointerleave',()=>b.classList.remove('pressed'));
+  b.onclick=()=>{flash();tapFx();typeDel()};return b}}
+function tapFx(){if(!cfg.kvib&&!cfg.ksnd)return;try{if(A&&A.tap)A.tap(cfg.kvib||0,!!cfg.ksnd)}catch(e){}}
 /* ---------- навигация ---------- */
 const TABS=[['r','','Репорты'],['c','','Команды'],['g','','Правила'],['p','','ТП'],['k','⌨️','ABC']];
 const tabPos=k=>{const i=(cfg.tabOrder||[]).indexOf(k);return i<0?99:i};
