@@ -640,11 +640,29 @@ window.gmReload=()=>{shown=true;bsStop();const sg=sigNow();const changed=sg!==da
 setInterval(()=>{if(!shown||IT||tab==='k'||document.hidden)return;const n=reports.length;if(tab==='j')jLoad();pull(false);if(reports.length!==n)nav()},2000);
 $('#bAuto').onclick=()=>{cfg.auto=!cfg.auto;try{A&&A.setAuto&&A.setAuto(!!cfg.auto)}catch(e){}$('#bAuto').classList.toggle('on',!!cfg.auto);banner(cfg.auto?'Отправка сразу: вкл':'Отправка сразу: выкл')};
 $('#bClip').onclick=showClip;
-$('#bMore').onclick=()=>{const old=$('#clip');if(old){old.remove();return}
- const b=el('div');b.id='clip';const h=el('div','clh');h.append(el('b','','Триггеры'),btn('✕',()=>b.remove(),'sm'));b.append(h);
- const L=gd('trig',[]);if(!L.length)b.append(el('div','mu','Триггеров нет. Добавь в приложении: Правила.'));
- L.forEach(t=>{const x=btn('',()=>{t.on=t.on===false;sd('trig',L);paint()},'cli');const paint=()=>{const on=t.on!==false;x.textContent=(on?'✅ ':'⬜ ')+t.n};paint();x.style.marginTop='6px';b.append(x)});
- document.body.append(b)};
+function showMore(){
+ const old=$('#clip');if(old){old.remove();return}
+ const b=el('div');b.id='clip';
+ const h=el('div','clh');h.append(el('b','','Дополнительно'),btn('✕',()=>b.remove(),'sm'));b.append(h);
+ const actions=el('div','g2');
+ [['📋 Буфер обмена',()=>{b.remove();showClip()}],
+  ['⇕ Высота панели',()=>$('#bH').click()],
+  ['/a Админ-чат',()=>$('#bAdm').click()],
+  ['🧹 Очистить поле',()=>$('#bClr').click()],
+  ['⏎ Автоотправка',()=>$('#bAuto').click()],
+  ['🌐 Сменить клавиатуру',()=>$('#bSw').click()]].forEach(([label,run])=>actions.append(btn(label,run,'sm')));
+ b.append(actions);
+ const clipHead=el('div','pht','Буфер обмена');clipHead.style.marginTop='12px';b.append(clipHead);
+ const clips=clipList();
+ if(!clips.length)b.append(el('div','mu sm','Буфер пока пуст. Скопируй текст в игре — он появится здесь.'));
+ clips.forEach(t=>{const r=el('div','clr');r.append(btn(t,()=>{putSeq([t],null,true);b.remove()},'cli'),btn('✕',()=>{sd('clip',clipList().filter(z=>z!==t));r.remove()},'sm'));b.append(r)});
+ const trigHead=el('div','pht','Триггеры');trigHead.style.marginTop='14px';b.append(trigHead);
+ const L=gd('trig',[]);
+ if(!L.length)b.append(el('div','mu sm','Триггеров нет. Добавь в приложении: Правила.'));
+ L.forEach(t=>{const x=btn('',()=>{t.on=t.on===false;sd('trig',L);paint()},'cli');const paint=()=>{x.textContent=(t.on!==false?'✅ ':'⬜ ')+t.n};paint();x.style.marginTop='6px';b.append(x)});
+ document.body.append(b)
+}
+$('#bMore').onclick=showMore;
 function applyHb(){const h=document.querySelector('#hd .hr'),off=cfg.hbOff||[];(cfg.hbOrder||[]).forEach(id=>{const b=document.getElementById(id);if(b)h.append(b)});[...h.children].forEach(b=>b.style.display=off.includes(b.id)?'none':'')}
 $('#bSw').onclick=()=>{try{A.switchIme()}catch(e){}};
 window.addEventListener('resize',()=>{if(IT)renderSheet()});
