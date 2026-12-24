@@ -1,0 +1,52 @@
+name: Import GMAdminHelper 634
+
+on:
+  push:
+    paths:
+      - ".github/workflows/import-634.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout target repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download and extract archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fL "https://github.com/a48161845-jpg/planer/raw/refs/heads/main/GMAdminHelper_634.zip" -o /tmp/GMAdminHelper_634.zip
+          mkdir -p /tmp/imported
+          unzip -q /tmp/GMAdminHelper_634.zip -d /tmp/imported
+          echo "Archive contents:"
+          find /tmp/imported -maxdepth 2 -print | head -200
+          mapfile -t roots < <(find /tmp/imported -mindepth 1 -maxdepth 1 -type d ! -name "__MACOSX" -print)
+          mapfile -t files < <(find /tmp/imported -mindepth 1 -maxdepth 1 -type f -print)
+          if [[ ${#roots[@]} -eq 1 && ${#files[@]} -eq 0 ]]; then
+            source_dir="${roots[0]}"
+          else
+            source_dir="/tmp/imported"
+          fi
+          echo "Importing from: $source_dir"
+          rsync -a --exclude='.git' "$source_dir"/ ./
+          rm -f .github/workflows/import-634.yml
+
+      - name: Commit imported project
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No file changes to commit."
+            exit 0
+          fi
+          git commit -m "Import GMAdminHelper 634 project"
+          git push
